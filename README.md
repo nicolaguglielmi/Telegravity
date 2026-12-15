@@ -21,6 +21,10 @@ instant you type.
   touched, and step counters
 - **Active Mode** — `wait_for_remote_instruction` long-polls so the agent
   reacts to your Telegram messages in milliseconds
+- **Push notifications from Antigravity** — via Antigravity's lifecycle hooks
+  your phone pings when the agent finishes a turn, errors out, or sits on a
+  permission prompt; in *Away mode* you reply to the ping and the agent
+  carries on with your answer — no Active Mode, no agent cooperation needed
 - **Path-aware workspaces** — pick a project in Telegram and the agent is told
   its real directory (auto-imported from Antigravity's project registry);
   queued instructions arrive tagged with the target path
@@ -81,6 +85,8 @@ ENABLE_FILE_WRITE=0                    # 1 to allow the agent's write_file tool
 # TELEGRAVITY_AUTOIMPORT=1             # auto-import Antigravity projects (default on)
 # TELEGRAVITY_WORKSPACE_BASE=/abs/dir  # give bare labels a path under <base>/<label>
 # TELEGRAVITY_DATA_DIR=/abs/path       # default ~/.telegravity
+# TELEGRAVITY_NOTIFY_MIN_SEC=30        # hooks: skip pings for shorter turns
+# TELEGRAVITY_APPROVAL_NUDGE_SEC=60    # hooks: "may need approval" delay (0 = off)
 ```
 
 ## 🧩 Wire to your MCP client
@@ -170,6 +176,8 @@ relocate it.
 | `/workspaces`      | Switch workspace                    |
 | `/chat`            | Toggle Chat Mode                    |
 | `/activity`        | Show the activity feed              |
+| `/notify`          | Toggle push notifications           |
+| `/away`            | Toggle Away mode (reply to continue)|
 | `/reload`          | Re-scan all workspace sources       |
 | `/help`            | Show the welcome card               |
 
@@ -191,11 +199,67 @@ relocate it.
 
 Plus the resource `telegram://inbox` for read-only buffer access.
 
+## 📲 Push notifications (Antigravity hooks)
+
+MCP can't push — the agent only hears from Telegravity when it calls a tool.
+Antigravity's **lifecycle hooks** run outside MCP, so they can. One command
+installs them for every project, in the IDE and in the `agy` CLI:
+
+```bash
+telegravity install-hooks
+```
+
+It writes an Antigravity plugin to `~/.gemini/config/plugins/telegravity/`
+(`plugin.json` + `hooks.json`). Restart Antigravity (and any `agy` session)
+to load it. What you get:
+
+| When | On your phone |
+| ---- | ------------- |
+| The agent ends a turn (`Stop`) | 🔔 *waiting for you*, with your request and the agent's last message — skipped for turns under 30 s, which you were probably watching |
+| It stops on an error or a limit | ❌ / ⚠️ with the reason — always |
+| A `run_command` started 60 s ago with no result (`PreToolUse` → no `PostToolUse`) | ⏳ *may need your approval* with the command; stamped ✅ once it goes through |
+| You cancel it yourself | nothing |
+
+**Away mode** (`/away`, or the 📱 button on the dashboard) holds the turn open
+when the agent stops: *reply* to the notification and your text becomes its
+next instruction, or tap **▶️ Continue** / **⏹ Let it stop**. It waits up to
+10 minutes (`install-hooks --wait SECONDS`), then lets the agent stop. Turning
+Away mode off releases anything still waiting. `/notify` mutes the pings.
+
+```bash
+telegravity install-hooks --no-tool-watch     # only the Stop notification
+telegravity install-hooks --matcher 'run_command|write_to_file'
+telegravity install-hooks --print             # show hooks.json, write nothing
+telegravity uninstall-hooks
+```
+
+How it works: the hook runs `python -m telegravity hook`, which hands the event
+to the running Telegravity server over a token-protected socket on
+`127.0.0.1` (the server owns the Telegram long-poll, so it can also wait for
+your reply). If no server is running, the hook still sends the notification
+straight through the Bot API, one-way — so it works with plain `agy` too, as
+long as `~/.telegravity/.env` holds your credentials.
+
+Limits, verified against `agy` 1.5:
+
+- **Hooks can't approve a permission prompt.** A `PreToolUse` hook can deny a
+  tool, but an `allow` (even with `permissionOverrides`) still shows
+  Antigravity's own prompt. So Telegravity tells you a prompt is probably
+  waiting; you approve it in the IDE. The hook answers `ask`, which leaves your
+  permission settings exactly as they are.
+- **Ten remote replies per turn.** Antigravity honours at most 10 hook
+  continuations per user turn; the notification says when you've hit it.
+- **Remove the hooks before uninstalling Telegravity**
+  (`telegravity uninstall-hooks`): Antigravity treats a hook that can't run as
+  a failure.
+
 ## ⚠️ Limitations to know
 
 - **MCP is reactive.** Your agent only calls these tools when it's running.
   Without Active Mode, Telegram messages sit in the buffer until the agent
-  thinks again. Use `wait_for_remote_instruction` for instant pickup.
+  thinks again. Use `wait_for_remote_instruction` for instant pickup — or,
+  in Antigravity, the hooks above, which notify you and take your reply
+  without the agent's cooperation.
 - **Telegravity can't switch the IDE's open folder.** No MCP primitive can
   redirect Antigravity to another project. Instead the selected workspace's
   *path* is handed to the agent, and `run_command` / `read_file` / `write_file`
@@ -219,8 +283,12 @@ Plus the resource `telegram://inbox` for read-only buffer access.
   `write_file` are path-jailed to the selected workspace directory (the current
   working directory only as a fallback); `run_command` runs with its `cwd` set
   to that directory.
-- The Telegram bot token never leaves the process. No outbound network
+- The Telegram bot token never leaves your machine. No outbound network
   calls besides Telegram and the MCP transport (stdio).
+- The hook socket listens on `127.0.0.1` only and refuses any request without
+  the random per-run token kept in `<data dir>/hook-endpoint.json` (mode 0600).
+  A Telegram reply reaches the agent only while Away mode is on and a hook is
+  waiting — the same trust level as Chat Mode.
 
 ## 🧪 Develop
 
@@ -235,7 +303,7 @@ Run the package directly:
 python -m telegravity
 ```
 
-Tests: **226 passing · 93% coverage (90% enforced) · branch coverage on**.
+Tests: **329 passing · 95% coverage (90% enforced) · branch coverage on**.
 Compatible with MCP SDK 1.3+ and 2.x (`MCPServer`, with a `FastMCP` fallback).
 
 ## 📐 Architecture

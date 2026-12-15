@@ -53,6 +53,9 @@ telegravity/
 ├── auth.py                # AuthGate (single-user filter)
 ├── formatting.py          # MarkdownV2 escape, badges, timestamps
 ├── mcp_tools.py           # MCP tool definitions + Gateway binding
+├── hooks.py               # Antigravity hook payloads → Telegram text (pure)
+├── hook_bridge.py         # server side: 127.0.0.1 socket, Away-mode waits
+├── hook_cli.py            # `telegravity hook` / install-hooks / uninstall-hooks
 ├── server.py              # entrypoint: wires bot + state + MCP + workers
 └── ui/
     ├── messenger.py       # send-or-edit menus, manages stale message IDs
@@ -126,6 +129,40 @@ user types in Telegram
 ```
 
 Agent returns from the long-poll the instant the event fires.
+
+### Agent needs you (Antigravity hooks)
+
+MCP can't push, so Antigravity's lifecycle hooks do. `install-hooks` registers
+`python -m telegravity hook` for `Stop`, `PreToolUse` and `PostToolUse`:
+
+```
+Antigravity ends a turn
+        │  runs the hook, payload on stdin
+        ▼
+telegravity hook ──► 127.0.0.1:<port> (token from hook-endpoint.json)
+                              │
+                              ▼
+                   HookBridge._on_stop ──► Telegram push
+                              │
+              Away mode? ─────┤ no  → {}            (agent stops)
+                              │ yes → wait for a reply
+                              ▼
+user replies on Telegram ──► Router ──► HookBridge.resolve_reply
+                              │
+                              ▼
+hook prints {"decision": "continue", "reason": "<your reply>"}
+        │
+        ▼
+Antigravity re-enters the agent loop with your instruction
+```
+
+`PreToolUse` answers `ask` at once (neutral: it never changes what needs
+approval) and arms a timer; `PostToolUse` disarms it. A timer that fires means
+the tool has been pending for `TELEGRAVITY_APPROVAL_NUDGE_SEC` — almost always
+a permission prompt — and pushes a ping. Hooks can't approve the prompt
+(`allow` doesn't bypass Antigravity's own check), so the ping only tells you to
+look at the IDE. With no server reachable, the hook sends the `Stop`
+notification directly through the Bot API (one-way).
 
 ### Agent → User
 

@@ -28,6 +28,16 @@ def _truthy(raw: str | None, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on", "y"}
 
 
+def _seconds(name: str, default: int) -> int:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        return max(0, int(raw))
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be a whole number of seconds, got: {raw!r}") from exc
+
+
 @dataclass(frozen=True)
 class Config:
     telegram_token: str
@@ -41,6 +51,12 @@ class Config:
     autoimport_projects: bool = True
     projects_dir: str = ""
     workspace_base: str = ""
+    # Antigravity hooks: a turn that ended normally only pings the phone when
+    # it ran at least this long (you were probably watching shorter ones).
+    notify_min_turn_sec: int = 30
+    # A watched tool (run_command by default) that started this long ago with
+    # no result yet is probably stuck on a permission prompt → ping. 0 = off.
+    approval_nudge_sec: int = 60
 
     BUFFER_LIMIT: int = 200
     SHELL_TIMEOUT_SEC: int = 30
@@ -95,6 +111,9 @@ class Config:
         projects_dir = (os.environ.get("TELEGRAVITY_PROJECTS_DIR") or default_projects_dir).strip()
         workspace_base = (os.environ.get("TELEGRAVITY_WORKSPACE_BASE") or "").strip()
 
+        notify_min_turn_sec = _seconds("TELEGRAVITY_NOTIFY_MIN_SEC", 30)
+        approval_nudge_sec = _seconds("TELEGRAVITY_APPROVAL_NUDGE_SEC", 60)
+
         return cls(
             telegram_token=token,
             authorized_chat_id=chat_id,
@@ -105,4 +124,6 @@ class Config:
             autoimport_projects=_truthy(os.environ.get("TELEGRAVITY_AUTOIMPORT"), default=True),
             projects_dir=projects_dir,
             workspace_base=workspace_base,
+            notify_min_turn_sec=notify_min_turn_sec,
+            approval_nudge_sec=approval_nudge_sec,
         )
