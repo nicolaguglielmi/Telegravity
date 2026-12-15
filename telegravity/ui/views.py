@@ -148,6 +148,7 @@ def render_dashboard(state: StateManager, config: Config) -> Tuple[str, InlineKe
         f"🎯 *Focus*     `{md2(focus)}`",
         f"{chat_icon} *Chat mode* `{chat_label}`",
         f"📥 *Inbox*     `{inbox} new`" if inbox else "📥 *Inbox*     _empty_",
+        _push_line(state),
     ]
 
     rows = [
@@ -178,9 +179,32 @@ def render_dashboard(state: StateManager, config: Config) -> Tuple[str, InlineKe
             InlineKeyboardButton("📂 Switch workspace", callback_data="ui_workspaces"),
         ]
     )
+    rows.append(_push_buttons(state))
     rows.append([InlineKeyboardButton("📖 Activity feed", callback_data="ui_chat_log")])
 
     return "\n".join(lines), InlineKeyboardMarkup(rows)
+
+
+def _push_line(state: StateManager) -> str:
+    push = "ON" if state.notify_enabled else "OFF"
+    away = "ON" if state.away_mode else "OFF"
+    line = f"🔔 *Push* `{push}` · 📱 *Away* `{away}`"
+    if state.hook_seen_at is None:
+        line += "\n          _no hook events yet — run_ " + inline_code("telegravity install-hooks")
+    return line
+
+
+def _push_buttons(state: StateManager) -> list:
+    return [
+        InlineKeyboardButton(
+            f"🔔 Push: {'ON' if state.notify_enabled else 'OFF'}",
+            callback_data="ui_notify_toggle",
+        ),
+        InlineKeyboardButton(
+            f"📱 Away: {'ON' if state.away_mode else 'OFF'}",
+            callback_data="ui_away_toggle",
+        ),
+    ]
 
 
 def _render_dashboard_no_workspace(

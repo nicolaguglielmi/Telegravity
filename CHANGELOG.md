@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Push notifications from Antigravity.** `telegravity install-hooks` installs
+  an Antigravity plugin whose lifecycle hooks ping your phone when the agent
+  ends a turn (with its last message), stops on an error or a limit, or seems
+  stuck on a permission prompt (a `run_command` with no result after 60 s).
+  Works in the IDE and in `agy`; without a running server the hook sends the
+  notification straight through the Bot API.
+- **Away mode** (`/away`, dashboard button): when the agent stops, the hook
+  holds the turn open — reply to the notification and your text becomes the
+  agent's next instruction, or tap Continue / Let it stop. No Active Mode or
+  agent cooperation required.
+- `/notify` to mute pushes; Push/Away status on the dashboard; the dashboard
+  heartbeat now follows real Antigravity activity through the hooks.
+- `TELEGRAVITY_NOTIFY_MIN_SEC` (default 30) and
+  `TELEGRAVITY_APPROVAL_NUDGE_SEC` (default 60).
+
 ## 0.3.1 — 2026-08-18
 
 ### Changed

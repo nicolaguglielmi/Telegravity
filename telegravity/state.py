@@ -68,6 +68,11 @@ class StateManager:
         self.last_menu_message_id: Optional[int] = None
         self.user_state: str = self.USER_STATE_IDLE
         self.has_seen_onboarding: bool = False
+        # Antigravity hooks: push a notification when the agent needs you;
+        # Away mode also holds the turn open so you can reply/approve remotely.
+        self.notify_enabled: bool = True
+        self.away_mode: bool = False
+        self.hook_seen_at: Optional[float] = None  # last hook event (not persisted)
 
         self.agent = AgentHeartbeat()
 
@@ -107,6 +112,8 @@ class StateManager:
         self.user_state = data.get("user_state", self.USER_STATE_IDLE)
         self.has_seen_onboarding = data.get("has_seen_onboarding", False)
         self.last_menu_message_id = data.get("last_menu_message_id")
+        self.notify_enabled = data.get("notify_enabled", True)
+        self.away_mode = data.get("away_mode", False)
 
     def save_state(self) -> None:
         ensure_data_dir()
@@ -119,6 +126,8 @@ class StateManager:
             "user_state": self.user_state,
             "has_seen_onboarding": self.has_seen_onboarding,
             "last_menu_message_id": self.last_menu_message_id,
+            "notify_enabled": self.notify_enabled,
+            "away_mode": self.away_mode,
         }
         with self._sync_lock:
             try:

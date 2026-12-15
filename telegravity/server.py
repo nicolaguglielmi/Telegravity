@@ -21,6 +21,7 @@ from .auth import AuthGate
 from .config import Config, ConfigError
 from .formatting import md2
 from . import paths
+from .hook_bridge import HookBridge
 from .mcp_tools import Gateway, bind, mcp
 from .state import StateManager
 from .ui.messenger import Messenger
@@ -46,6 +47,8 @@ BOT_COMMANDS = [
     BotCommand("workspaces", "Switch workspace"),
     BotCommand("chat", "Toggle Chat Mode"),
     BotCommand("activity", "Activity feed"),
+    BotCommand("notify", "Toggle push notifications"),
+    BotCommand("away", "Toggle Away mode (reply & approve remotely)"),
     BotCommand("reload", "Reload workspaces"),
     BotCommand("help", "Show welcome"),
 ]
@@ -158,7 +161,13 @@ async def run() -> None:
     auth = AuthGate(config.authorized_chat_id)
     messenger = Messenger(bot, state)
     pending = PendingRegistry(ttl_seconds=config.PENDING_CONFIRM_TTL_SEC)
-    router = Router(state, config, messenger, pending)
+    bridge: Optional[HookBridge] = HookBridge(bot, state, config)
+    try:
+        await bridge.start()
+    except OSError as exc:
+        logger.warning("Hook bridge unavailable, Antigravity hooks will push one-way: %s", exc)
+        bridge = None
+    router = Router(state, config, messenger, pending, hooks=bridge)
 
     bind(Gateway(bot=bot, state=state, config=config))
 
@@ -176,12 +185,19 @@ async def run() -> None:
         await mcp.run_stdio_async()
     finally:
         state.update_agent("offline")
+        if bridge is not None:
+            await bridge.stop()
         poll_task.cancel()
         watch_task.cancel()
         await asyncio.gather(poll_task, watch_task, return_exceptions=True)
 
 
-def main() -> None:
+def main(argv: Optional[list] = None) -> None:
+    args = sys.argv[1:] if argv is None else argv
+    if args and args[0] in {"hook", "install-hooks", "uninstall-hooks"}:
+        from . import hook_cli
+
+        sys.exit(hook_cli.main(args))
     try:
         asyncio.run(run())
     except KeyboardInterrupt:

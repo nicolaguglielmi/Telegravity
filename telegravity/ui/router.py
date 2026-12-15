@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import TYPE_CHECKING, Optional
 
 from telegram import Update
 
@@ -13,6 +14,9 @@ from ..state import StateManager
 from . import executor, views
 from .messenger import Messenger
 from .pending import PendingRegistry
+
+if TYPE_CHECKING:  # pragma: no cover
+    from ..hook_bridge import HookBridge
 
 logger = logging.getLogger(__name__)
 
@@ -29,11 +33,13 @@ class Router:
         config: Config,
         messenger: Messenger,
         pending: PendingRegistry,
+        hooks: Optional["HookBridge"] = None,
     ):
         self.state = state
         self.config = config
         self.messenger = messenger
         self.pending = pending
+        self.hooks = hooks
 
     # ------------------------------------------------------------------
     # Message handler
@@ -55,6 +61,17 @@ class Router:
             handled = await self._handle_command(text, chat_id)
             if handled:
                 self.state.reset_user_state()
+                return
+
+        # An Antigravity Stop hook is holding the turn open for a reply (Away
+        # mode). A Telegram reply to its notification always lands there; a
+        # plain message does too unless a menu dialog is waiting for input.
+        if self.hooks is not None:
+            reply_to = getattr(message, "reply_to_message", None)
+            reply_to_id = getattr(reply_to, "message_id", None) if reply_to else None
+            idle = self.state.user_state == StateManager.USER_STATE_IDLE
+            if self.hooks.resolve_reply(text, reply_to_id, allow_fallback=idle):
+                self.state.append_activity_log(f"[{now_str()}] 👤 Telegram → hook: {text}")
                 return
 
         # In-progress dialog (waiting for a free-text input)
@@ -82,6 +99,31 @@ class Router:
             return
         data = query.data
         chat_id = query.message.chat_id
+
+        # Antigravity hook buttons: hk:<token>:<action>
+        if data.startswith("hk:"):
+            _, token, action = (data.split(":", 2) + ["", ""])[:3]
+            toast = self.hooks.resolve_callback(token, action) if self.hooks else None
+            await query.answer(toast or "⏰ Expired — the agent already moved on")
+            if toast is None:
+                try:
+                    await query.edit_message_reply_markup(reply_markup=None)
+                except Exception:
+                    pass
+            return
+
+        if data == "ui_notify_toggle":
+            on = self._toggle_notify()
+            await query.answer(f"🔔 Push: {'ON' if on else 'OFF'}")
+            await self._render(views.render_dashboard(self.state, self.config), chat_id, edit_query=query)
+            return
+
+        if data == "ui_away_toggle":
+            on, released = self._toggle_away()
+            note = f" · released {released}" if released else ""
+            await query.answer(f"📱 Away mode: {'ON' if on else 'OFF'}{note}")
+            await self._render(views.render_dashboard(self.state, self.config), chat_id, edit_query=query)
+            return
 
         # Selection
         if data.startswith("select:"):
@@ -262,6 +304,33 @@ class Router:
         if cmd == "/activity" or cmd == "/logs":
             await self._render(views.render_activity_feed(self.state), chat_id)
             return True
+        if cmd == "/notify":
+            on = self._toggle_notify()
+            if on:
+                text = (
+                    "🔔 *Push notifications ON* — Antigravity pings you when it "
+                    "finishes or needs you\\."
+                )
+            else:
+                text = "🔕 *Push notifications OFF*\\."
+            await self.messenger.send_plain(chat_id, text)
+            return True
+        if cmd == "/away":
+            on, released = self._toggle_away()
+            if on:
+                text = (
+                    "📱 *Away mode ON*\n"
+                    "When Antigravity ends a turn it waits for you: *reply* to the "
+                    "notification with the next instruction, or tap *Continue* / "
+                    "*Let it stop*\\. Turn it off when you're back at the desk\\."
+                )
+            else:
+                text = "🖥 *Away mode OFF* — back to the IDE\\."
+                if released:
+                    plural = "s" if released != 1 else ""
+                    text += f"\nReleased {released} waiting hook{plural}\\."
+            await self.messenger.send_plain(chat_id, text)
+            return True
         if cmd == "/reload":
             count = self.state.reload_workspaces()
             await self.messenger.send_plain(chat_id, f"🔄 *{count}* workspaces reloaded\\.")
@@ -270,6 +339,19 @@ class Router:
             await self._render(views.render_welcome(self.state, ""), chat_id)
             return True
         return False
+
+    def _toggle_notify(self) -> bool:
+        self.state.notify_enabled = not self.state.notify_enabled
+        self.state.save_state()
+        return self.state.notify_enabled
+
+    def _toggle_away(self) -> tuple:
+        self.state.away_mode = not self.state.away_mode
+        self.state.save_state()
+        released = 0
+        if not self.state.away_mode and self.hooks is not None:
+            released = self.hooks.release_all()
+        return self.state.away_mode, released
 
     async def _handle_pending_input(self, text: str, chat_id: int) -> None:
         user_state = self.state.user_state
