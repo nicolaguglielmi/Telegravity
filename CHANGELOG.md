@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Images from Telegram reach the agent.** Photos and images sent as files
+  (e.g. uncompressed screenshots) are downloaded to `<data dir>/inbox/` and
+  queued as `<caption> [image: /abs/path]`, so the agent can open them.
+  Previously every non-text message was silently dropped. Same gate as text
+  (Chat Mode or *Ask agent*), 20 MB cap (Bot API limit), and clear replies
+  for oversized images, download errors, or images sent mid text-dialog.
+
 ## 0.3.1 — 2026-08-18
 
 ### Changed

@@ -56,6 +56,14 @@ native tools; otherwise use the three tools above.
 You can also `set_active_workspace(name)` to switch the focus yourself (e.g. the
 user says "switch to Klaris"), then operate on its `WORKSPACE_DIR`.
 
+## Images
+
+The user can send photos or screenshots. They arrive as
+`... : <caption> [image: /abs/path/to/file.jpg]` — the file is already
+downloaded. Open it with your own file/image-reading tool (Telegravity's
+`read_file` is jailed to the workspace and can't reach the inbox), then treat
+the caption as the instruction.
+
 ## Gating & safety
 
 - `run_command` needs `ENABLE_SHELL_EXEC=1`, `read_file` needs `ENABLE_FILE_VIEW=1`,

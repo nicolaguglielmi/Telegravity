@@ -30,6 +30,7 @@ WORKSPACES_FILE: Path
 ACTIVITY_LOG: Path
 CONVERSATION_LOG: Path
 ENV_FILE: Path
+INBOX_DIR: Path
 
 
 def _resolve_data_dir() -> Path:
@@ -42,7 +43,7 @@ def _resolve_data_dir() -> Path:
 def refresh() -> None:
     """Re-resolve every path from the current environment."""
     global DATA_DIR, STATE_FILE, CONVERSATIONS_FILE, WORKSPACES_FILE
-    global ACTIVITY_LOG, CONVERSATION_LOG, ENV_FILE
+    global ACTIVITY_LOG, CONVERSATION_LOG, ENV_FILE, INBOX_DIR
     DATA_DIR = _resolve_data_dir()
     STATE_FILE = DATA_DIR / "state.json"
     CONVERSATIONS_FILE = DATA_DIR / "conversations.json"
@@ -50,6 +51,9 @@ def refresh() -> None:
     ACTIVITY_LOG = DATA_DIR / "activity.log"
     CONVERSATION_LOG = DATA_DIR / "conversations.log"
     ENV_FILE = DATA_DIR / ".env"
+    # Images sent from Telegram are downloaded here; the queued instruction
+    # carries the absolute path so the agent can open the file.
+    INBOX_DIR = DATA_DIR / "inbox"
 
 
 refresh()

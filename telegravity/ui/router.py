@@ -4,9 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import mimetypes
+import re
+import time
+from pathlib import Path
+from typing import Any, Optional, Tuple
 
 from telegram import Update
+from telegram.error import TelegramError
 
+from .. import paths
 from ..config import Config
 from ..formatting import md2, now_str
 from ..state import StateManager
@@ -20,6 +27,32 @@ USER_STATE_SHELL = "AWAITING_SHELL"
 USER_STATE_FILE = "AWAITING_FILE"
 USER_STATE_AGENT = "AWAITING_AGENT_PROMPT"
 USER_STATE_NEW_CONV = "AWAITING_NEW_CONV_TITLE"
+
+# Bots can only download files up to 20 MB through the Bot API (getFile).
+MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+
+_SAFE_EXT = re.compile(r"^\.[a-z0-9]{1,8}$")
+_UNSAFE_ID_CHARS = re.compile(r"[^A-Za-z0-9_-]")
+
+
+def _image_attachment(message) -> Tuple[Optional[Any], str]:
+    """Return ``(downloadable, extension)`` for an image message, else ``(None, "")``.
+
+    Covers compressed photos (``message.photo``, largest size last) and images
+    sent as files (``message.document`` with an ``image/*`` MIME type, which is
+    how uncompressed screenshots arrive).
+    """
+    photos = message.photo
+    if photos:
+        return photos[-1], ".jpg"
+    doc = message.document
+    mime = (doc.mime_type or "") if doc else ""
+    if doc and mime.startswith("image/"):
+        ext = Path(doc.file_name or "").suffix.lower() or (
+            mimetypes.guess_extension(mime) or ""
+        )
+        return doc, ext if _SAFE_EXT.match(ext) else ""
+    return None, ""
 
 
 class Router:
@@ -40,7 +73,10 @@ class Router:
     # ------------------------------------------------------------------
     async def handle_message(self, update: Update) -> None:
         message = update.message
-        if not message or not message.text:
+        if not message:
+            return
+        if not message.text:
+            await self._handle_attachment(message)
             return
 
         text = message.text.strip()
@@ -299,7 +335,65 @@ class Router:
             await self._render(views.render_file_confirm(token, text), chat_id)
             return
 
-    async def _forward_to_agent(self, text: str, chat_id: int, sender: str) -> None:
+    async def _handle_attachment(self, message) -> None:
+        """Download an inbound image and queue its path for the agent.
+
+        Follows the same gate as free text: only queued in Chat Mode or after
+        *Ask agent*. Other non-text updates (stickers, voice, …) stay ignored.
+        """
+        attachment, ext = _image_attachment(message)
+        if attachment is None:
+            return
+        chat_id = message.chat_id
+        sender = message.from_user.first_name if message.from_user else ""
+        user_state = self.state.user_state
+
+        if user_state not in (StateManager.USER_STATE_IDLE, USER_STATE_AGENT):
+            await self.messenger.send_plain(
+                chat_id, "⚠ This step expects text, not an image\\."
+            )
+            return
+        if user_state != USER_STATE_AGENT and not self.state.chat_mode:
+            await self.messenger.send_plain(
+                chat_id,
+                "_I don't have Chat Mode on, so I didn't queue that image\\._\n"
+                "Open `/menu` and tap *Ask agent* or toggle *Chat mode*\\.",
+            )
+            return
+
+        size = attachment.file_size
+        if isinstance(size, int) and size > MAX_ATTACHMENT_BYTES:
+            await self.messenger.send_plain(
+                chat_id, "❌ Image is larger than 20 MB — Telegram won't let bots download it\\."
+            )
+            return
+
+        unique = _UNSAFE_ID_CHARS.sub("", str(attachment.file_unique_id or "")) or "image"
+        dest = paths.INBOX_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}_{unique}{ext}"
+        try:
+            paths.INBOX_DIR.mkdir(parents=True, exist_ok=True)
+            tg_file = await attachment.get_file()
+            await tg_file.download_to_drive(dest)
+        except (TelegramError, OSError) as exc:
+            logger.warning("Image download failed: %s", exc)
+            await self.messenger.send_plain(
+                chat_id, f"❌ Couldn't download the image: `{md2(str(exc))}`"
+            )
+            return
+
+        caption = (message.caption or "").strip()
+        text = f"{caption} [image: {dest}]" if caption else f"[image: {dest}]"
+        preview = f"🖼 {caption}" if caption else "🖼 image"
+        if user_state == USER_STATE_AGENT:
+            self.state.reset_user_state()
+            await self._forward_to_agent(text, chat_id, "Telegram", preview=preview)
+            await self._render(views.render_dashboard(self.state, self.config), chat_id)
+            return
+        await self._forward_to_agent(text, chat_id, sender, preview=preview)
+
+    async def _forward_to_agent(
+        self, text: str, chat_id: int, sender: str, *, preview: Optional[str] = None
+    ) -> None:
         ws = self.state.current_workspace
         root = self.state.workspace_root()
         if ws and root:
@@ -312,7 +406,7 @@ class Router:
         await self.state.add_message(msg)
         await self.messenger.send_plain(
             chat_id,
-            f"✅ *Queued for the agent*\n_{md2(text)}_",
+            f"✅ *Queued for the agent*\n_{md2(preview or text)}_",
         )
 
     async def _confirm_shell(self, query, token: str) -> None:

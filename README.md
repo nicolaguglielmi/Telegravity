@@ -160,6 +160,12 @@ relocate it.
    project isn't the folder open in the IDE — reports back with `send_message`,
    and animates the dashboard via `update_conversation` /
    `register_agent_activity`.
+5. Need to show the agent something? Send a **photo or screenshot** (as a photo
+   or as an image file, optionally with a caption). Telegravity downloads it to
+   `~/.telegravity/inbox/` and queues the caption with the image's absolute
+   path, e.g. `fix this layout [image: /Users/you/.telegravity/inbox/20261221-121500_AQAD….jpg]`,
+   so the agent can open it with its own file/image tools. Same gate as text:
+   Chat Mode on or *Ask agent* first. Max 20 MB (Bot API download limit).
 
 ### Slash commands
 
@@ -208,6 +214,8 @@ Plus the resource `telegram://inbox` for read-only buffer access.
 - **No transport encryption claim.** State lives as JSON under `~/.telegravity/`
   (or your `TELEGRAVITY_DATA_DIR`).
   Don't store secrets in conversation titles or summaries.
+- **Image inbox isn't cleaned up.** Images sent from Telegram stay in
+  `~/.telegravity/inbox/` until you delete them.
 
 ## 🛡️ Security model
 
@@ -235,7 +243,7 @@ Run the package directly:
 python -m telegravity
 ```
 
-Tests: **226 passing · 93% coverage (90% enforced) · branch coverage on**.
+Tests: **241 passing · 93% coverage (90% enforced) · branch coverage on**.
 Compatible with MCP SDK 1.3+ and 2.x (`MCPServer`, with a `FastMCP` fallback).
 
 ## 📐 Architecture
